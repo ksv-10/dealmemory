@@ -19,6 +19,12 @@ Sales reps waste hours re-reading CRM notes before every call. **DealMemory** re
 - Retries with backoff on Groq/Hindsight calls; clear UI errors if keys are missing or APIs fail.
 - Groq function-calling (`recall_deal_memory`); any malformed tool call falls back to Hindsight `reflect`.
 
+## Screenshots
+| Without vs with memory | Brief + recalled memories |
+|---|---|
+| ![compare](docs/screenshots/04_compare_after_memory.png) | ![brief](docs/screenshots/05_brief_with_recalled_memories.png) |
+| ![learned](docs/screenshots/06_memory_panel_and_learned_tactics.png) | ![ask](docs/screenshots/07_ask_the_deal.png) |
+
 ## Built with Band AI desktop
 Development was coordinated with **Band AI desktop** (https://www.band.ai), which ran our coding agents on this repo. *(Add your Band screenshot here: `docs/band.png`.)*
 

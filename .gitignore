@@ -7,3 +7,6 @@ __pycache__/
 venv/
 .streamlit/secrets.toml
 *.log
+
+st.log
+st.err.log

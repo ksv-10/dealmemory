@@ -22,15 +22,34 @@ def check_config() -> list[str]:
     return [k for k in ("HINDSIGHT_API_KEY", "GROQ_API_KEY") if not os.getenv(k)]
 
 
-def hs() -> Hindsight:
-    global _hs
-    if _hs is None:
-        _hs = Hindsight(
-            base_url=os.getenv("HINDSIGHT_BASE_URL", "https://api.hindsight.vectorize.io"),
-            api_key=os.getenv("HINDSIGHT_API_KEY"),
-            timeout=60.0,
-        )
-    return _hs
+def _new_client() -> Hindsight:
+    return Hindsight(
+        base_url=os.getenv("HINDSIGHT_BASE_URL", "https://api.hindsight.vectorize.io"),
+        api_key=os.getenv("HINDSIGHT_API_KEY"),
+        timeout=60.0,
+    )
+
+
+class _HS:
+    """Per-call Hindsight client. Streamlit reruns scripts on different threads/event loops, so a cached
+    client's HTTP session breaks ('Timeout context manager should be used inside a task')."""
+
+    def __getattr__(self, name):
+        def call(*args, **kwargs):
+            c = _new_client()
+            try:
+                return getattr(c, name)(*args, **kwargs)
+            finally:
+                try:
+                    c.close()
+                except Exception:  # noqa: BLE001
+                    pass
+
+        return call
+
+
+def hs() -> _HS:
+    return _HS()
 
 
 def llm() -> Groq:
