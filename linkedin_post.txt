@@ -1,0 +1,12 @@
+An agent can have every call note and still miss the one promise that matters.
+The fix wasn’t a bigger prompt. It was a memory layer.
+
+DealMemory uses Hindsight to retain each call with its event date, recall what matters for the next meeting, and reflect across outcomes.
+
+A pricing prep retrieves the CFO’s objection; a technical follow-up surfaces the integration concern. The brief shows the memories behind its advice, so I can check the evidence.
+
+One lesson: don’t cache an async client across Streamlit reruns. I create a fresh Hindsight client per call.
+
+Project code: https://github.com/ksv-10/dealmemory
+
+#AIAgents #Hindsight #AgentMemory #LLM

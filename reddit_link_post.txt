@@ -1,0 +1,5 @@
+Suggested subreddit: r/aimemory (the guide also lists r/aiagents, r/sideproject, and r/llmdevs)
+Post type: Link
+Title: Why I Moved Deal History Into Hindsight
+URL: https://github.com/ksv-10/dealmemory/blob/master/article.md
+Optional body: I built a sales-call assistant that retains call notes in Hindsight, recalls context relevant to the next meeting, and reflects across outcomes. The article explains the design, the Streamlit client-lifecycle issue I hit, and why I show retrieved memories beside the generated brief. I have not run a formal accuracy evaluation, so I focus on the system behavior rather than benchmark claims.

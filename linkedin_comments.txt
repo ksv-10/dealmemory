@@ -1,0 +1,3 @@
+FIRST COMMENT (article): https://github.com/ksv-10/dealmemory/blob/master/article.md
+
+SECOND COMMENT (Hindsight): Here’s the open-source memory engine behind the project: https://github.com/vectorize-io/hindsight

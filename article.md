@@ -1,54 +1,22 @@
-# Giving a Sales Agent Memory That Outlives the Prompt: Building on Hindsight
+# Why I Moved Deal History Into Hindsight
 
-The first brief my agent wrote for a deal was confidently wrong, and the cause was not the model. I had handed it a pile of CRM notes, so it had nothing to anchor on. That sent me down a path of treating memory as its own system instead of something stuffed into a prompt.
+A sales agent can have every call note in its context and still miss the one promise that matters. I stopped treating memory as prompt stuffing and gave it a separate job: keep the history, retrieve what fits the next conversation, and make the evidence visible beside the answer.
 
-## What it does
+## What DealMemory does
 
-DealMemory is a deal-intelligence agent for sales reps. Before a call, the rep asks for a brief. The agent returns a deal snapshot, each stakeholder and what they care about, open or overdue commitments, objections and competitor positioning, which tactics worked or failed on this account, and a game plan for the call. After the call, the rep logs the outcome, and that outcome becomes memory for the next brief.
+DealMemory helps a sales representative prepare for a customer call. It retains call notes in Hindsight, asks for memories relevant to the upcoming meeting, and uses those memories to produce a concise brief: stakeholders, concerns, competitor positioning, open commitments, and a suggested plan. After the call, the rep records what happened. That outcome becomes part of the same deal history.
 
-The pieces are small on purpose:
+The application is a small Streamlit interface backed by two services. Groq generates the brief and handles questions about the account. Hindsight handles persistent memory through three operations: retain, recall, and reflect. I chose [Hindsight, the open-source agent memory engine](https://github.com/vectorize-io/hindsight) rather than assembling a vector database, retrieval code, and a separate summarizer. Its [documentation](https://hindsight.vectorize.io/) is organized around the same operations the product needs. That is a useful boundary: the model reasons over a request; the memory layer decides what history is relevant. This is the practical difference between persistent [agent memory](https://vectorize.io/what-is-agent-memory) and a larger prompt.
 
-- **Streamlit UI** (`app.py`): a memory timeline, the brief view, an "ask the deal" box, and a panel that shows what is actually stored.
-- **Groq** for generation, using `openai/gpt-oss-120b` by default. The model name is an environment variable, so swapping it is a one-line change.
-- **Hindsight** for everything the agent remembers. This is the part I want to talk about.
+## Keep history out of the prompt
 
-I used [Hindsight, the open-source agent memory engine](https://github.com/vectorize-io/hindsight), rather than writing my own vector store plus summarizer. The [Hindsight documentation](https://hindsight.vectorize.io/) describes three operations: retain, recall and reflect. The whole agent is built on those three.
+A straightforward first version is to concatenate every CRM note and send the growing text to the model. That has two problems. It repeats old material on every request, and it treats all facts as equally relevant. A technical concern from an early call can crowd out a pricing objection that matters for today's meeting.
 
-## The through-line: stop pasting history into prompts
+I wanted the request to be about the next call, not a request to summarize the whole account. The application stores each interaction with its event date and asks Hindsight to recall the parts relevant to the meeting. That gives generation a smaller, task-shaped context instead of a transcript dump.
 
-My first version did what everyone does. Load all notes for the account, concatenate them, and ask the model for a brief. It fails in two ways.
+## Retain events with their real time and identity
 
-First, it does not scale. A real enterprise deal has months of calls, emails and stakeholder changes. You hit the context limit, or you pay to resend the same history on every request.
-
-Second, and worse, the model has no way to separate signal from noise. A throwaway comment from call one sits next to a pricing objection from call three with equal weight. The brief comes out as a summary of everything, which is not what a rep needs five minutes before a call.
-
-What I wanted was a memory layer with a simple contract. I write facts in as they happen, and I ask for relevant facts back when I need them. That is what [agent memory](https://vectorize.io/what-is-agent-memory) is supposed to be, and it is a different thing from a bigger context window.
-
-## One bank per deal domain, with a mission
-
-Everything lives in a Hindsight memory bank. The bank is created with a mission statement that tells the memory layer what is worth keeping:
-
-```python
-def ensure_bank() -> None:
-    try:
-        hs().create_bank(bank_id=BANK_ID, name="Deal Intelligence", mission=BANK_MISSION)
-    except Exception:  # bank may already exist
-        pass
-```
-
-```python
-BANK_MISSION = (
-    "You are a sales deal-intelligence memory for an enterprise SaaS team. "
-    "Track per-deal objections, competitors, stakeholders, pricing discussions, "
-    "commitments, and which objection-handling tactics worked or failed."
-)
-```
-
-I did not expect the mission to matter much, but it changes what the memory pulls out of a long paragraph of call notes. Without it you get generic facts. With it you get the objections, the commitments and the tactic outcomes, which are the things a rep asks about later.
-
-## Retain: write calls in as they happen
-
-Each call's notes go into Hindsight with a timestamp and a stable document ID:
+The write path stores a call as a timestamped document:
 
 ```python
 def retain(deal_id: str, title: str, notes: str, date: str) -> None:
@@ -64,43 +32,40 @@ def retain(deal_id: str, title: str, notes: str, date: str) -> None:
     )
 ```
 
-Two details here came from getting burned.
+The timestamp is when the interaction happened, not when someone entered it. That distinction makes promises and follow-ups meaningful over time. A note saying "send the ROI summary by Friday" is not useful as a memory unless the system can place it in the sequence of events.
 
-**The timestamp is the event date, not the ingestion date.** The memory layer can reason about when something happened. "Rep promised an ROI one-pager by Mar 22" is only an overdue commitment if the system knows what Mar 22 was relative to the later calls.
+The stable `document_id` gives an edited interaction a stable identity. Saving a corrected version of the same call should update its record rather than add another copy of the same event. This is a small design choice with a large effect on memory quality: duplicate notes are not harmless when later answers depend on what the agent recalls.
 
-**The `document_id` makes retention idempotent.** Re-saving "Call 2" replaces the earlier version of that document instead of piling up near-duplicate facts. In a CRM workflow, where people edit notes after the fact, this matters more than it sounds.
+Post-call outcomes go through the same retain path. I did not add a separate outcomes store. An outcome is another event about the deal, and keeping it with the original conversation lets future retrieval connect the rep's action to what happened next.
 
-The post-call outcome goes through the same path. This closes the loop:
+## Recall by intent, then generate
 
-```python
-def retain_outcome(deal_id: str, upcoming: str, outcome: str) -> None:
-    retain(deal_id, f"Outcome of {upcoming}", outcome, datetime.now().date().isoformat())
-```
-
-I considered a separate outcomes table. I decided against it because it would have split the truth across two stores. Outcomes are just more events about the deal, and they belong with the rest.
-
-## Recall: retrieve before you generate
-
-The brief path is deliberately boring. Recall first, then generate from only what came back:
+The brief flow is intentionally simple: retrieve first, then ask the language model to write from that context.
 
 ```python
 def brief(upcoming: str, use_memory: bool = True):
+    """Returns (brief_text, recalled_memories)."""
     memories = []
     if use_memory:
-        memories = recall(f"Everything about the Northwind Logistics deal relevant to: {upcoming}")
+        try:
+            memories = recall(f"Everything about the Northwind Logistics deal relevant to: {upcoming}")
+        except Exception as e:
+            return f"[Hindsight recall failed: {e}]", []
     ctx = "\n".join(f"- {m.text}" for m in memories) or "(no prior history)"
     return chat(BRIEF_SYSTEM, f"Upcoming call: {upcoming}\n\nMemory context:\n{ctx}"), memories
 ```
 
-The query is the upcoming call, not the deal. That is the whole trick. A pricing call with a CFO pulls back price objections and competitor quotes. A technical follow-up pulls back the integration concerns. The same bank answers both, and the brief changes accordingly.
+For a pricing conversation, relevant history might include the CFO's reaction to the proposed price and a competitor's quote. For a technical follow-up, it might include the IT director's integration concern and whether a previous explanation addressed it. The model does not need to infer relevance from every note; it gets the recalled material and a prompt that says not to invent facts when history is missing.
 
-The system prompt ends with "If context is empty, say you have no history and give only generic advice. Never invent facts." I keep a UI toggle that runs the same request with and without memory. Reading the two outputs side by side is the quickest way to see what memory adds. Without it you get generic advice about handling pricing objections. With it you get something close to: your champion wanted ROI numbers, you promised a one-pager, and the CFO who is now in the room is the price-sensitive one.
+The interface includes a with/without-memory comparison. Without memory, the model can give generic advice about pricing objections. With memory, it can connect the people in the upcoming call to the account's actual conversation history. The important part is not that the second answer sounds more confident; it is that the UI shows the recalled memories next to the brief. I can inspect which facts informed the recommendation instead of guessing why the model said something.
 
-I'll stop short of claiming a measured quality improvement. I have not run a rigorous evaluation, and I would not trust one that I wrote myself. What I can say is that the behavior is inspectable. The recalled memories are returned with the brief and shown next to it, so a rep can see exactly which facts the agent used.
+![Side-by-side comparison of a generic brief and a Hindsight-backed brief](docs/screenshots/04_compare_after_memory.png)
 
-## Reflect: the part I did not expect to like
+![A generated brief with recalled deal memories visible](docs/screenshots/05_brief_with_recalled_memories.png)
 
-Recall gives you facts. Reflect gives you patterns. The "what has the agent learned" feature is one call:
+## Reflect over outcomes, not just retrieve facts
+
+Recall answers questions about stored events. Reflect is useful when I want a pattern across events: which objection-handling approaches worked for which stakeholder, or which promises remain open.
 
 ```python
 def learned_tactics() -> str:
@@ -110,50 +75,26 @@ def learned_tactics() -> str:
     )
 ```
 
-A fact like "generic API explanation did not work on the IT director" is recall material. A statement like "technical objections from IT respond to specifics, not general API claims" needs synthesis across several calls. Reflect does that synthesis inside the memory layer, so I did not have to write my own aggregation job. It is also useful as a fallback. If the Groq tool-calling loop returns something malformed, the agent falls back to reflect instead of surfacing an error.
+A single note can say that a generic API explanation did not satisfy the IT director. A useful lesson may require comparing that interaction with later ones. Reflect lets the memory layer synthesize across the retained history without making me build and maintain a separate aggregation job.
 
-## Tool calling, with a safety net
+The rep can also log a result after the call. If a revised technical walkthrough resolved the concern, that outcome is retained alongside the earlier objection. The next brief can draw from both the failure and the response. That is a modest feedback loop, not autonomous learning: the rep supplies the outcome, and the system makes it available to later retrieval.
 
-The "ask the deal" box uses Groq function calling with a single tool, `recall_deal_memory`. The system prompt requires a recall before any answer. The loop is capped at three rounds:
+![The memory panel and learned-tactics view](docs/screenshots/06_memory_panel_and_learned_tactics.png)
 
-```python
-for _ in range(3):
-    r = _retry(lambda: llm().chat.completions.create(model=MODEL, messages=msgs, tools=TOOLS, temperature=0.2))
-    m = r.choices[0].message
-    if not m.tool_calls:
-        return m.content or reflect(question)
-    ...
-return reflect(question)
-```
+## What broke, and what I changed
 
-Any exception, including malformed tool-call arguments, drops to `reflect(question)`. A tool-calling model will occasionally produce bad JSON, and I would rather return a slightly less specific answer than a stack trace.
+Streamlit reruns scripts across threads and event loops. I initially cached the Hindsight client, but its HTTP session could remain associated with an event loop that was no longer active. The resulting timeout-context error was not an issue with memory retrieval; it was a lifecycle mismatch between the UI runtime and the client's session.
 
-## What was painful
+I changed the wrapper to create and close a client for each call. That is less efficient than reusing a connection, but this request path makes only a handful of service calls. If throughput becomes a problem, I would move the long-lived client into a service layer rather than forcing it into Streamlit's rerun lifecycle. I also retry transient service calls with backoff and show errors in the UI when those retries are exhausted.
 
-**Streamlit and async clients do not get along.** Streamlit reruns your script on different threads and event loops. A cached Hindsight client kept its HTTP session bound to a dead loop, and I got `Timeout context manager should be used inside a task`. The fix is ugly but reliable: a thin wrapper that builds a fresh client per call and closes it afterward.
+The current implementation does not establish a formal accuracy improvement. I have not run a controlled evaluation, so I will not claim one. What it does make clear is the behavior: notes are retained, relevant memories are shown, and the generated brief can be compared with a no-memory answer.
 
-```python
-class _HS:
-    def __getattr__(self, name):
-        def call(*args, **kwargs):
-            c = _new_client()
-            try:
-                return getattr(c, name)(*args, **kwargs)
-            finally:
-                c.close()
-        return call
-```
+## Lessons I would reuse
 
-It costs a connection per call. For this workload, a handful of calls per user action, that is fine. If call volume grows, the right move is to take Streamlit out of the request path, not to fight its threading model.
+1. **Treat memory as a system boundary.** Keeping retention and retrieval separate from generation made the brief path easier to reason about.
+2. **Ask about the next task, not the whole entity.** A call-specific query gives the memory layer a relevance signal.
+3. **Preserve event time and identity.** Timestamps establish sequence; stable document IDs keep edits from turning into duplicate history.
+4. **Store outcomes beside the events that led to them.** That gives future retrieval evidence about what happened after an objection or commitment.
+5. **Show the evidence.** Displaying recalled memories with the generated answer makes debugging and user review concrete.
 
-**Retries are not optional.** Both Groq and the memory service will occasionally time out. A small backoff wrapper (three tries, 1.5s, 3s, 4.5s) removed most of the flakiness. Anything that still fails is reported in the UI with the underlying error, not swallowed.
-
-## Lessons
-
-1. **Memory is a system, not a prompt section.** Once I treated retention and retrieval as their own layer, the agent code shrank. The brief function is about ten lines.
-2. **Query by intent, not by entity.** "Everything about this deal relevant to the upcoming call" returns different, better context than "everything about this deal."
-3. **Store outcomes next to events.** A rep logging what happened after the call is the cheapest source of labeled signal you will ever get. Put it in the same store so the next recall sees it.
-4. **Make recalled context visible.** Showing the memories beside the generated output turned debugging from guessing into reading. It also builds trust with users, because they can check the agent's work.
-5. **Always have a degraded path.** Tool calls fail, services time out. A fallback to reflect kept the app useful during every failure I hit.
-
-If you are building anything where an agent has to be better on the tenth interaction than on the first, I would start with the memory layer and add the model on top. The [Hindsight repository](https://github.com/vectorize-io/hindsight) is a reasonable place to begin, and the three operations map directly to the workflow above.
+I used Hindsight because retain, recall, and reflect map cleanly to the lifecycle of a sales conversation. The useful shift was not asking the language model to remember more. It was giving the system a reliable place to put history, a focused way to retrieve it, and a visible trail from memory to answer.

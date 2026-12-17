@@ -1,0 +1,20 @@
+Why I Moved Deal History Into Hindsight
+How Hindsight Changed What My Sales Agent Remembers
+I Stopped Pasting CRM Notes Into Prompts With Hindsight
+Hindsight Made My Pre-Call Briefs Account-Aware
+What Hindsight Taught Me About Event-Time Memory
+I Built Deal Memory Around Hindsight’s Three Operations
+How I Keep Old Sales Promises Alive With Hindsight
+Why Hindsight Belongs Outside the Prompt
+I Used Hindsight to Separate Memory From Generation
+Hindsight Helped Me Make Agent Recall Inspectable
+I Made Sales Call Outcomes Searchable With Hindsight
+How Hindsight Connects Sales Calls to Their Outcomes
+I Replaced Transcript Dumps With Hindsight Recall
+What I Learned Debugging Hindsight in Streamlit
+Hindsight Made My Agent Ask Better Before Calls
+I Use Hindsight to Keep Deal History Out of Context
+How I Made Hindsight Memory Visible to Sales Reps
+Hindsight Turned Call Notes Into a Feedback Loop
+Why I Store Sales Outcomes With Hindsight
+I Built a Call Prep Agent That Uses Hindsight
